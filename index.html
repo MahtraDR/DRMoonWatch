@@ -85,6 +85,27 @@
   .conj .big { font-size: 20px; margin-top: 4px; }
   .foot { margin-top: 30px; color: var(--dim); font-size: 12px; line-height: 1.6; border-top: 1px solid #222750; padding-top: 14px; }
   code { background: #11142a; padding: 1px 5px; border-radius: 4px; color: #c8cdf5; }
+  /* Time picker: view the sky at any moment instead of only now. The date/time
+     field is the browser's native datetime-local (calendar dropdown, no
+     library); the zone select says which wall clock that field is read in. */
+  .when {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
+    gap: 8px 12px; margin: 0 0 14px; font-size: 13px; color: var(--dim);
+  }
+  .when input, .when select, .when button {
+    font: inherit; color: var(--ink); background: var(--panel);
+    border: 1px solid #262b52; border-radius: 8px; padding: 5px 9px;
+    color-scheme: dark; accent-color: var(--accent);
+  }
+  .when button { cursor: pointer; }
+  .when button:hover { border-color: var(--accent); }
+  .when button[hidden] { display: none; }
+  .pinned {
+    margin: 0 0 14px; padding: 8px 14px; border-radius: 10px; text-align: center;
+    background: rgba(185, 166, 255, 0.12); border: 1px solid #4a3f86;
+    font-size: 13px; color: var(--ink);
+  }
+  .pinned[hidden] { display: none; }
 
   /* ========================================================================
      Lichborne sky scene styles - ported (with permission) from Lichborne by
@@ -264,6 +285,15 @@
 <body>
 <div class="wrap">
   <h1>Elanthian Moons</h1>
+
+  <div class="when">
+    <label for="when-at">Sky at</label>
+    <input type="datetime-local" id="when-at" step="60">
+    <select id="when-tz" aria-label="Time zone"></select>
+    <button type="button" id="when-now" hidden>Back to now</button>
+    <button type="button" id="when-copy" hidden>Copy link</button>
+  </div>
+  <div class="pinned" id="pinned" hidden></div>
 
   <div class="sky" id="scene">
     <div class="moons-layer moons-layer--night"></div>
@@ -478,10 +508,116 @@ function fmt(sec) {
   return o;
 }
 function pad2(n) { return (n < 10 ? "0" : "") + n; }
-// Absolute time in the viewer's own timezone, e.g. "Tue, Oct 13, 3:00 PM".
-function fmtLocal(t) {
+// Absolute time in the selected zone, e.g. "Tue, Oct 13, 3:00 PM Eastern". The
+// zone name is our own label so it reads the same in every browser locale.
+function fmtAbs(t) {
   return new Date(t * 1000).toLocaleString(undefined,
-    { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    { timeZone: zoneTz(), weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) +
+    " " + ZONES[view.zone].short;
+}
+
+// ============================================================================
+// Viewing time and zone. Live by default; picking a date/time pins the whole
+// page to that instant (frozen, so a shared link shows everyone the same
+// numbers). Every clock read goes through nowSec(). The picker is read in one
+// of two wall clocks: Eastern (game time is Boston time) or New Zealand.
+// ============================================================================
+var ZONES = {
+  eastern: { tz: "America/New_York", label: "Eastern (game time)", short: "Eastern" },
+  nz:      { tz: "Pacific/Auckland", label: "New Zealand",         short: "NZ" }
+};
+var ZONE_ORDER = ["eastern", "nz"];
+// The moon constants are extrapolated from a 2026 epoch; how far they stay
+// accurate is unverified, so the picker is limited to a year either side.
+var PIN_RANGE = 365 * 86400;
+var view = {
+  zone: (function () {
+    try { return Intl.DateTimeFormat().resolvedOptions().timeZone === ZONES.nz.tz ? "nz" : "eastern"; }
+    catch (e) { return "eastern"; }
+  })(),
+  pinned: null                  // unix seconds of the picked instant, or null = live
+};
+
+function nowSec() { return view.pinned != null ? view.pinned : Date.now() / 1000; }
+function zoneTz() { return ZONES[view.zone].tz; }
+
+var _partsFmt = {};
+// Wall-clock fields of unix time t in IANA zone tz, as numbers.
+function zonedParts(t, tz) {
+  var f = _partsFmt[tz] || (_partsFmt[tz] = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit" }));
+  var o = {};
+  f.formatToParts(new Date(t * 1000)).forEach(function (p) { o[p.type] = +p.value; });
+  o.hour %= 24;                 // some engines still emit 24 at midnight
+  return o;
+}
+// Seconds east of UTC in tz at instant t.
+function zoneOffset(t, tz) {
+  t = Math.floor(t);
+  var p = zonedParts(t, tz);
+  return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) / 1000 - t;
+}
+// "YYYY-MM-DDTHH:MM" read as a wall clock in tz -> unix seconds, or null.
+// Tries the offsets in force a day either side; a candidate is real if the zone
+// agrees with the offset it was built from. A repeated fall-back time takes the
+// earlier instant; a time skipped by spring-forward lands an hour later (what
+// the browsers do for their own local time).
+function wallToUnix(s, tz) {
+  var m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(s || "");
+  if (!m) return null;
+  var guess = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) / 1000;
+  var oA = zoneOffset(guess - 86400, tz), oB = zoneOffset(guess + 86400, tz);
+  var c = [guess - oA, guess - oB].filter(function (x, i) { return zoneOffset(x, tz) === (i ? oB : oA); });
+  return c.length ? Math.min.apply(null, c) : guess - oA;
+}
+// Unix seconds -> "YYYY-MM-DDTHH:MM" wall clock in tz (datetime-local format).
+function unixToWall(t, tz) {
+  var p = zonedParts(t, tz);
+  return p.year + "-" + pad2(p.month) + "-" + pad2(p.day) + "T" + pad2(p.hour) + ":" + pad2(p.minute);
+}
+function inPinRange(t) { return Math.abs(t - Date.now() / 1000) <= PIN_RANGE; }
+
+// Shareable links: #at=2026-12-12T20:00&tz=eastern. The wall time plus zone
+// keeps the link readable; minute resolution matches the picker, so opening a
+// link reproduces the sender's view exactly.
+function readHash() {
+  var q = new URLSearchParams(location.hash.replace(/^#/, ""));
+  var z = q.get("tz");
+  if (z && ZONES[z]) view.zone = z;
+  var t = wallToUnix(q.get("at"), zoneTz());
+  view.pinned = (t != null && inPinRange(t)) ? t : null;
+}
+function writeHash() {
+  var url = location.pathname + location.search;
+  if (view.pinned != null) url += "#at=" + unixToWall(view.pinned, zoneTz()) + "&tz=" + view.zone;
+  history.replaceState(null, "", url);
+}
+
+// Keep the controls in step with the view. Leaves the date field alone while
+// it has focus so a half-typed value is never overwritten.
+function syncControls(now) {
+  var at = document.getElementById("when-at"), tz = zoneTz(), real = Date.now() / 1000;
+  document.getElementById("when-tz").value = view.zone;
+  if (document.activeElement !== at) {
+    at.min = unixToWall(real - PIN_RANGE, tz);
+    at.max = unixToWall(real + PIN_RANGE, tz);
+    var v = unixToWall(now, tz);
+    if (at.value !== v) at.value = v;
+  }
+  var pinned = view.pinned != null;
+  document.getElementById("when-now").hidden = !pinned;
+  document.getElementById("when-copy").hidden = !pinned;
+  var banner = document.getElementById("pinned");
+  banner.hidden = !pinned;
+  if (pinned) banner.innerHTML = "Showing the sky at <b>" + fmtAbs(view.pinned) + "</b>, not the current time.";
+}
+
+function setPinned(t) {
+  view.pinned = t;
+  targets = null;               // cached look-aheads belong to the old instant
+  writeHash();
+  render();
 }
 
 // ============================================================================
@@ -1174,7 +1310,7 @@ function renderScene(now) {
 // Cache the expensive forward-scan targets; refresh periodically.
 var targets = null, targetsAt = 0;
 function refreshTargets() {
-  var t = Math.floor(Date.now() / 1000);
+  var t = Math.floor(nowSec());
   targets = { full: {} };
   for (var k = 0; k < MOON_ORDER.length; k++) {
     targets.full[MOON_ORDER[k]] = nextPhaseIndexTime(MOON_ORDER[k], t, 4, 25);
@@ -1210,8 +1346,9 @@ function buildMoonCards() {
 }
 
 function render() {
-  var now = Date.now() / 1000;
+  var now = nowSec();
   var ti = Math.floor(now);
+  var NOW = view.pinned != null ? "at this time" : "now";
 
   // Refresh cached scans every 30s or when a target has passed.
   if (!targets || (ti - targetsAt) > 30 ||
@@ -1252,30 +1389,31 @@ function render() {
     document.getElementById("np-" + m).textContent = np.name + " in " + fmt(np.seconds);
     var ft = targets.full[m];
     document.getElementById("full-" + m).textContent =
-      (ph.index === 4) ? "now" : (ft == null ? "-" : fmt(ft - ti));
+      (ph.index === 4) ? NOW : (ft == null ? "-" : fmt(ft - ti));
   });
 
   var skin = document.getElementById("moonskin");
   if (targets.moonskinEnd) {
-    skin.innerHTML = "<b>Moonskin now</b> &middot; ends " + fmtLocal(targets.moonskinEnd);
+    skin.innerHTML = "<b>Moonskin " + NOW + "</b> &middot; ends " + fmtAbs(targets.moonskinEnd);
   } else {
     var ks = targets.full.katamba;
-    skin.innerHTML = ks == null ? "Moonskin: -" : "<b>Moonskin next</b> &middot; " + fmtLocal(ks) + " (~28h)";
+    skin.innerHTML = ks == null ? "Moonskin: -" : "<b>Moonskin next</b> &middot; " + fmtAbs(ks) + " (~28h)";
   }
 
   function conjText(c) {
     if (!c) return "none within 30 days";
-    if (c.start <= ti) return "now, ends in " + fmt(c.end - ti);
+    if (c.start <= ti) return NOW + ", ends in " + fmt(c.end - ti);
     return "in " + fmt(c.start - ti) + " (lasts " + fmt(c.end - c.start) + ")";
   }
   document.getElementById("allup").textContent = conjText(targets.allup);
   document.getElementById("alldown").textContent = conjText(targets.alldown);
 
   renderScene(now);
+  syncControls(now);
 }
 
 document.getElementById("foot").innerHTML =
-  'Katamba, Xibar and Yavash - computed live in your browser from the wall clock. No server, offline-capable.' +
+  'Katamba, Xibar and Yavash - computed in your browser from the wall clock, or for any time you pick above. No server, offline-capable.' +
   '<br>' +
   'How this works, the model, and how to deploy: ' +
   '<a href="https://moonwatch.dr.elanthia.online/README.html" style="color:var(--accent)">read the documentation</a>.' +
@@ -1286,9 +1424,58 @@ document.getElementById("foot").innerHTML =
   'Feedback, comments, please look for Mahtra on the ' +
   '<a href="https://discord.com/invite/f8ne99pVva" style="color:var(--accent)">Lich discord</a>.';
 
+(function initControls() {
+  var sel = document.getElementById("when-tz");
+  ZONE_ORDER.forEach(function (z) {
+    var o = document.createElement("option");
+    o.value = z; o.textContent = ZONES[z].label;
+    sel.appendChild(o);
+  });
+  sel.addEventListener("change", function () {
+    view.zone = sel.value;      // same instant, re-read in the other wall clock
+    if (view.pinned != null) writeHash();
+    render();
+  });
+  var at = document.getElementById("when-at");
+  at.addEventListener("change", function () {
+    if (!at.value) { if (view.pinned != null) setPinned(null); return; }
+    if (!at.checkValidity()) { at.reportValidity(); return; }
+    var t = wallToUnix(at.value, zoneTz());
+    if (t != null && inPinRange(t)) setPinned(t);
+  });
+  // Leaving the field (blur) lets syncControls restore the shown value if the
+  // edit was abandoned or rejected.
+  at.addEventListener("blur", render);
+  document.getElementById("when-now").addEventListener("click", function () { setPinned(null); });
+  var copyBtn = document.getElementById("when-copy");
+  copyBtn.addEventListener("click", function () {
+    var href = location.href;
+    function done() { copyBtn.textContent = "Copied"; setTimeout(function () { copyBtn.textContent = "Copy link"; }, 1500); }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(href).then(done, function () { window.prompt("Copy this link:", href); });
+    } else {
+      window.prompt("Copy this link:", href);
+    }
+  });
+  // A link pasted into this same tab only changes the hash.
+  window.addEventListener("hashchange", function () { readHash(); targets = null; render(); });
+})();
+
+readHash();
 buildMoonCards();
 render();
-setInterval(render, 1000);
+// Live mode re-renders every second. A pinned view is frozen, so it only
+// re-renders when something other than time changes: the scene's size (the
+// live tick normally picks that up), the facing toggle, or reduced motion.
+setInterval(function () { if (view.pinned == null) render(); }, 1000);
+if (window.ResizeObserver) {
+  var _resizeQueued = false;
+  new ResizeObserver(function () {
+    if (view.pinned == null || _resizeQueued) return;
+    _resizeQueued = true;
+    requestAnimationFrame(function () { _resizeQueued = false; render(); });
+  }).observe(document.getElementById("scene"));
+}
 document.getElementById("facing-north").addEventListener("change", render);
 // Re-render when the OS reduced-motion preference changes so the scene's motion
 // gating (and the belt-and-suspenders CSS) take effect immediately.

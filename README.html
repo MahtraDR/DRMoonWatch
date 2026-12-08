@@ -75,8 +75,9 @@
       seven-year cycle, and the descriptive time of day.</li>
     <li><strong>The sun</strong> - whether it is up or down, the current time of
       day, and a countdown to the next sunrise or sunset.</li>
-    <li><strong>The sky now</strong> - a live diagram of the sun and all three
-      moons on their arcs across the horizon, each drawn at its current phase.</li>
+    <li><strong>The sky</strong> - a live diagram of the sun and all three
+      moons on their arcs across the horizon, each drawn at its current phase
+      (or at any time you pick - see <a href="#another-time">Viewing another time</a>).</li>
     <li><strong>Per-moon cards</strong> - current phase (with an illustrated
       disc), whether the moon is above or below the horizon, the countdown to its
       next rise or set, the countdown to its next phase change, and the time until
@@ -85,6 +86,36 @@
       are above the horizon at once, and the next window in which all three are
       below it.</li>
   </ul>
+
+  <h2 id="another-time">Viewing another time</h2>
+  <p>
+    The <strong>Sky at</strong> field above the sky picks any date and time - the
+    browser's own calendar and clock picker - and the whole page (sky, moon
+    cards, conjunctions, calendar and sun) switches to that moment. A banner
+    says which time you are looking at; <strong>Back to now</strong> returns to
+    the live view.
+  </p>
+  <p>
+    The zone next to it says which clock the picked time is read in:
+    <strong>Eastern</strong> (game time - DragonRealms runs on Boston time) or
+    <strong>New Zealand</strong> (Auckland time). Daylight saving is handled for
+    both. The zone also sets how absolute times on the page, such as the next
+    moonskin, are shown. It starts on New Zealand if your browser is in that
+    zone, and on Eastern otherwise.
+  </p>
+  <p>
+    A picked time is frozen rather than ticking on, so everyone who opens the
+    same link sees the same numbers. Countdowns are measured from the picked
+    moment.
+  </p>
+  <h3>Sharing a time</h3>
+  <p>
+    Picking a time puts it in the page address, for example
+    <code>#at=2026-12-12T20:00&amp;tz=eastern</code> (or <code>tz=nz</code>).
+    Send that link and it opens on the same moment; <strong>Copy link</strong>
+    copies it for you. Links work on the hosted page and on a local copy of the
+    file alike.
+  </p>
 
   <h2>The sky view</h2>
   <p>
@@ -115,7 +146,7 @@
   <h2>The model</h2>
   <p>
     Everything is derived from a single Unix timestamp - the current wall-clock
-    time. There is no stored state, no calibration, and no randomness; given the
+    time, or the time you picked. There is no stored state, no calibration, and no randomness; given the
     same instant the page always computes the same result.
   </p>
 
@@ -191,6 +222,10 @@
       any personal offset.</li>
     <li>The page reads your device clock. If your clock is wrong, the readout will
       be off by the same amount.</li>
+    <li>The time picker is limited to a year either side of today. The moon
+      constants come from a 2026 reference point, and how well they hold up
+      over longer spans has not been checked. A shared link outside that range
+      opens on the live view instead.</li>
   </ul>
 
   <h2>Running and deploying</h2>

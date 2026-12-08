@@ -4,6 +4,9 @@ A single self-contained page that tracks the three DragonRealms moons
 (Katamba, Xibar, Yavash), the sun, and the Elanthian calendar - computed live
 in your browser from the wall clock, with no server and no network.
 
+Pick any date and time (in Eastern game time or New Zealand time) to see the
+sky at that moment, and share it as a link.
+
 - **Live site:** https://moonwatch.dr.elanthia.online/
 - **Full documentation:** https://moonwatch.dr.elanthia.online/README.html
 
