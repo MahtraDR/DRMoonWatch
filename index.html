@@ -520,11 +520,11 @@ function fmtAbs(t) {
 // Viewing time and zone. Live by default; picking a date/time pins the whole
 // page to that instant (frozen, so a shared link shows everyone the same
 // numbers). Every clock read goes through nowSec(). The picker is read in one
-// of two wall clocks: Eastern (game time is Boston time) or New Zealand.
+// of two wall clocks: Eastern (Boston) or NZ (Auckland).
 // ============================================================================
 var ZONES = {
-  eastern: { tz: "America/New_York", label: "Eastern (game time)", short: "Eastern" },
-  nz:      { tz: "Pacific/Auckland", label: "New Zealand",         short: "NZ" }
+  eastern: { tz: "America/New_York", label: "Eastern (Boston) time", short: "Eastern" },
+  nz:      { tz: "Pacific/Auckland", label: "NZ (Auckland) time",   short: "NZ" }
 };
 var ZONE_ORDER = ["eastern", "nz"];
 // The moon constants are extrapolated from a 2026 epoch; how far they stay
